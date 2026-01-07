@@ -3,7 +3,7 @@ from hls4ml.model.optimizer import OptimizerPass
 
 
 class ExpandLayerGroup(OptimizerPass):
-    '''Expands LayerGroup (a nested model) into the parent model.'''
+    """Expands LayerGroup (a nested model) into the parent model."""
 
     def match(self, node):
         return isinstance(node, LayerGroup)
@@ -36,11 +36,9 @@ class ExpandLayerGroup(OptimizerPass):
             if isinstance(new_node, Input):
                 inserted_input_nodes.append(new_node)
 
-        rewire = not node.outputs[0] in model.outputs
-
-        model.remove_node(node, rewire)
+        model.remove_node(node)
 
         for input_node in inserted_input_nodes:
-            model.remove_node(input_node, rewire=True)
+            model.remove_node(input_node)
 
         return True

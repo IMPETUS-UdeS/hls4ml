@@ -84,6 +84,10 @@ def boxplot(data, fmt='longform'):
         if hue is not None:
             vp.get_legend().remove()
         vp.set_xscale('log', base=2)
+        plt.gca().axvline(
+            x=1, color='gray', linestyle='--', linewidth=1, zorder=0, label='x = 1'
+        )  # Add vertical line for 1 (2^0) behind the boxes
+        plt.legend()
         return f
     elif fmt == 'summary':
         from matplotlib.patches import Rectangle
@@ -91,7 +95,10 @@ def boxplot(data, fmt='longform'):
         medianprops = dict(linestyle='-', color='k')
         f, ax = plt.subplots(1, 1)
         data.reverse()
-        colors = sb.color_palette("Blues", len(data))
+        colors = sb.color_palette('Blues', len(data))
+        ax.axvline(
+            x=1, color='gray', linestyle='--', linewidth=1, zorder=0, label='x = 1'
+        )  # Add vertical line for 1 (2^0) behind the boxes
         bp = ax.bxp(data, showfliers=False, vert=False, medianprops=medianprops)
         # add colored boxes
         for line, color in zip(bp['boxes'], colors):
@@ -104,6 +111,7 @@ def boxplot(data, fmt='longform'):
         ax.set_yticklabels([d['weight'] for d in data])
         ax.set_xscale('log', base=2)
         plt.xlabel('x')
+        plt.legend()
         return f
     else:
         return None
@@ -114,7 +122,7 @@ def histogram(data, fmt='longform'):
     from matplotlib.ticker import MaxNLocator
 
     n = len(data) if fmt == 'summary' else len(data['weight'].unique())
-    colors = sb.color_palette("husl", n)
+    colors = sb.color_palette('husl', n)
     if fmt == 'longform':
         for i, weight in enumerate(data['weight'].unique()):
             y = array_to_summary(data[data['weight'] == weight]['x'], fmt='histogram')
@@ -164,7 +172,7 @@ def types_boxplot(data, fmt='longform'):
 def types_histogram(data, fmt='longform'):
     ax = plt.gca()
     layers = np.array(ax.get_legend_handles_labels()[1])
-    colors = sb.color_palette("husl", len(layers))
+    colors = sb.color_palette('husl', len(layers))
     ylim = ax.get_ylim()
     for _irow, row in data[data['layer'] != 'model'].iterrows():
         if row['layer'] in layers:
@@ -285,6 +293,18 @@ def _keras_layer(layer):
     return layer.get_weights(), ['w', 'b']
 
 
+def _keras_layernorm(layer):
+    weights = layer.get_weights()
+
+    gamma = weights[0]
+    beta = weights[1]
+
+    scale = gamma
+    bias = beta
+
+    return [scale, bias], ['s', 'b']
+
+
 def _keras_lstm(layer):
     return layer.get_weights(), ['w', 'u', 'b']
 
@@ -294,6 +314,7 @@ keras_process_layer_map = defaultdict(
     {
         'BatchNormalization': _keras_batchnorm,
         'QBatchNormalization': _keras_batchnorm,
+        'LayerNormalization': _keras_layernorm,
         'LSTM': _keras_lstm,
         'QLSTM': _keras_lstm,
     },
@@ -309,10 +330,10 @@ def activations_hlsmodel(model, X, fmt='summary', plot='boxplot'):
     _, trace = model.trace(np.ascontiguousarray(X))
 
     if len(trace) == 0:
-        raise RuntimeError("ModelGraph must have tracing on for at least 1 layer (this can be set in its config)")
+        raise RuntimeError('ModelGraph must have tracing on for at least 1 layer (this can be set in its config)')
 
     for layer in trace.keys():
-        print(f"   {layer}")
+        print(f'   {layer}')
 
         if fmt == 'summary':
             y = trace[layer].flatten()
@@ -374,7 +395,7 @@ def activations_keras(model, X, fmt='longform', plot='boxplot'):
     )
     outputs = dict(zip([layer.name for layer in model.layers if not isinstance(layer, keras.layers.InputLayer)], outputs))
     for layer_name, y in outputs.items():
-        print(f"   {layer_name}")
+        print(f'   {layer_name}')
         y = y.flatten()
         y = abs(y[y != 0])
         if len(y) == 0:
@@ -393,119 +414,10 @@ def activations_keras(model, X, fmt='longform', plot='boxplot'):
 
 
 def weights_torch(model, fmt='longform', plot='boxplot'):
+    from hls4ml.utils.profiling_utils import WeightsTorch
+
     wt = WeightsTorch(model, fmt, plot)
     return wt.get_weights()
-
-
-def _torch_batchnorm(layer):
-    weights = list(layer.parameters())
-    epsilon = layer.eps
-
-    gamma = weights[0]
-    beta = weights[1]
-    if layer.track_running_stats:
-        mean = layer.running_mean
-        var = layer.running_var
-    else:
-        mean = torch.tensor(np.ones(20))
-        var = torch.tensor(np.zeros(20))
-
-    scale = gamma / np.sqrt(var + epsilon)
-    bias = beta - gamma * mean / np.sqrt(var + epsilon)
-
-    return [scale, bias], ['s', 'b']
-
-
-def _torch_layer(layer):
-    return list(layer.parameters()), ['w', 'b']
-
-
-def _torch_rnn(layer):
-    return list(layer.parameters()), ['w_ih_l0', 'w_hh_l0', 'b_ih_l0', 'b_hh_l0']
-
-
-torch_process_layer_map = defaultdict(
-    lambda: _torch_layer,
-    {
-        'BatchNorm1d': _torch_batchnorm,
-        'BatchNorm2d': _torch_batchnorm,
-        'RNN': _torch_rnn,
-        'LSTM': _torch_rnn,
-        'GRU': _torch_rnn,
-    },
-)
-
-
-class WeightsTorch:
-    def __init__(self, model: torch.nn.Module, fmt: str = 'longform', plot: str = 'boxplot') -> None:
-        self.model = model
-        self.fmt = fmt
-        self.plot = plot
-        self.registered_layers = list()
-        self._find_layers(self.model, self.model.__class__.__name__)
-
-    def _find_layers(self, model, module_name):
-        for name, module in model.named_children():
-            if isinstance(module, (torch.nn.Sequential, torch.nn.ModuleList)):
-                self._find_layers(module, module_name + "." + name)
-            elif isinstance(module, (torch.nn.Module)) and self._is_parameterized(module):
-                if len(list(module.named_children())) != 0:
-                    # custom nn.Module, continue search
-                    self._find_layers(module, module_name + "." + name)
-                else:
-                    self._register_layer(module_name + "." + name)
-
-    def _is_registered(self, name: str) -> bool:
-        return name in self.registered_layers
-
-    def _register_layer(self, name: str) -> None:
-        if self._is_registered(name) is False:
-            self.registered_layers.append(name)
-
-    def _is_parameterized(self, module: torch.nn.Module) -> bool:
-        return any(p.requires_grad for p in module.parameters())
-
-    def _get_weights(self) -> pandas.DataFrame | list[dict]:
-        if self.fmt == 'longform':
-            data = {'x': [], 'layer': [], 'weight': []}
-        elif self.fmt == 'summary':
-            data = []
-        for layer_name in self.registered_layers:
-            layer = self._get_layer(layer_name, self.model)
-            name = layer.__class__.__name__
-            weights, suffix = torch_process_layer_map[layer.__class__.__name__](layer)
-            for i, w in enumerate(weights):
-                label = f'{name}/{suffix[i]}'
-                w = weights[i].detach().numpy()
-                w = w.flatten()
-                w = abs(w[w != 0])
-                n = len(w)
-                if n == 0:
-                    print(f'Weights for {name} are only zeros, ignoring.')
-                    break
-                if self.fmt == 'longform':
-                    data['x'].extend(w.tolist())
-                    data['layer'].extend([name] * n)
-                    data['weight'].extend([label] * n)
-                elif self.fmt == 'summary':
-                    data.append(array_to_summary(w, fmt=self.plot))
-                    data[-1]['layer'] = name
-                    data[-1]['weight'] = label
-
-        if self.fmt == 'longform':
-            data = pandas.DataFrame(data)
-        return data
-
-    def get_weights(self) -> pandas.DataFrame | list[dict]:
-        return self._get_weights()
-
-    def get_layers(self) -> list[str]:
-        return self.registered_layers
-
-    def _get_layer(self, layer_name: str, module: torch.nn.Module) -> torch.nn.Module:
-        for name in layer_name.split('.')[1:]:
-            module = getattr(module, name)
-        return module
 
 
 def activations_torch(model, X, fmt='longform', plot='boxplot'):
@@ -521,7 +433,7 @@ def activations_torch(model, X, fmt='longform', plot='boxplot'):
         lname = layer.__class__.__name__
         layers.append(layer)
         pm = partial_model(*layers)
-        print(f"   {lname}")
+        print(f'   {lname}')
         y = pm(X).flatten().detach().numpy()
         y = abs(y[y != 0])
         if len(y) == 0:
@@ -563,19 +475,20 @@ def numerical(model=None, hls_model=None, X=None, plot='boxplot'):
     model_present = model is not None
 
     if hls_model_present:
-        before = " (before optimization)"
-        after = " (final / after optimization)"
+        before = ' (before optimization)'
+        after = ' (final / after optimization)'
         hls_model_unoptimized, tmp_output_dir = get_unoptimized_hlsmodel(hls_model)
     else:
-        before = ""
-        after = ""
+        before = ''
+        after = ''
         hls_model_unoptimized, tmp_output_dir = None, None
 
-    print("Profiling weights" + before)
+    print('Profiling weights' + before)
     data = None
 
     if hls_model_present:
         data = weights_hlsmodel(hls_model_unoptimized, fmt='summary', plot=plot)
+        print(data)
     elif model_present:
         if __keras_profiling_enabled__ and isinstance(model, keras.Model):
             data = weights_keras(model, fmt='summary', plot=plot)
@@ -583,7 +496,7 @@ def numerical(model=None, hls_model=None, X=None, plot='boxplot'):
             data = weights_torch(model, fmt='summary', plot=plot)
 
     if data is None:
-        print("Only keras, PyTorch and ModelGraph models " + "can currently be profiled")
+        print('Only keras, PyTorch and ModelGraph models ' + 'can currently be profiled')
 
         if hls_model_present and os.path.exists(tmp_output_dir):
             shutil.rmtree(tmp_output_dir)
@@ -596,11 +509,11 @@ def numerical(model=None, hls_model=None, X=None, plot='boxplot'):
         t_data = types_hlsmodel(hls_model_unoptimized)
         types_plots[plot](t_data, fmt='summary')
 
-    plt.title("Distribution of (non-zero) weights" + before)
+    plt.title('Distribution of (non-zero) weights' + before)
     plt.tight_layout()
 
     if hls_model_present:
-        print("Profiling weights" + after)
+        print('Profiling weights' + after)
 
         data = weights_hlsmodel(hls_model, fmt='summary', plot=plot)
         wph = plots[plot](data, fmt='summary')  # weight plot
@@ -609,11 +522,11 @@ def numerical(model=None, hls_model=None, X=None, plot='boxplot'):
             t_data = types_hlsmodel(hls_model)
             types_plots[plot](t_data, fmt='summary')
 
-        plt.title("Distribution of (non-zero) weights" + after)
+        plt.title('Distribution of (non-zero) weights' + after)
         plt.tight_layout()
 
     if X is not None:
-        print("Profiling activations" + before)
+        print('Profiling activations' + before)
         data = None
         if __keras_profiling_enabled__ and isinstance(model, keras.Model):
             data = activations_keras(model, X, fmt='summary', plot=plot)
@@ -625,18 +538,18 @@ def numerical(model=None, hls_model=None, X=None, plot='boxplot'):
             if hls_model_present and plot in types_plots:
                 t_data = activation_types_hlsmodel(hls_model_unoptimized)
                 types_plots[plot](t_data, fmt='summary')
-            plt.title("Distribution of (non-zero) activations" + before)
+            plt.title('Distribution of (non-zero) activations' + before)
             plt.tight_layout()
 
         if hls_model_present:
-            print("Profiling activations" + after)
+            print('Profiling activations' + after)
             data = activations_hlsmodel(hls_model, X, fmt='summary', plot=plot)
             aph = plots[plot](data, fmt='summary')
 
             t_data = activation_types_hlsmodel(hls_model)
             types_plots[plot](t_data, fmt='summary')
 
-            plt.title("Distribution of (non-zero) activations (final / after optimization)")
+            plt.title('Distribution of (non-zero) activations (final / after optimization)')
             plt.tight_layout()
 
     if hls_model_present and os.path.exists(tmp_output_dir):
@@ -692,13 +605,13 @@ def get_ymodel_keras(keras_model, X):
             layer.activation = None
             ymodel.update({layer.name: _get_outputs([layer], X, keras_model.input)})
             layer.activation = tmp_activation
-            name = layer.name + f"_{tmp_activation.__name__}"
+            name = layer.name + f'_{tmp_activation.__name__}'
         traced_layers.append(layer)
         layer_names.append(name)
     outputs = _get_outputs(traced_layers, X, keras_model.input)
     for name, output in zip(layer_names, outputs):
         ymodel[name] = output
-    print("Done taking outputs for Keras model.")
+    print('Done taking outputs for Keras model.')
     return ymodel
 
 
@@ -712,7 +625,7 @@ def _norm_diff(ymodel, ysim):
     # ---Bar Plot---
     f, ax = plt.subplots()
     plt.bar(list(diff.keys()), list(diff.values()))
-    plt.title("layer-by-layer output differences")
+    plt.title('layer-by-layer output differences')
     ax.set_ylabel('Norm of difference vector')
     plt.xticks(rotation=90)
     plt.tight_layout()
@@ -753,7 +666,7 @@ def _dist_diff(ymodel, ysim):
     ax.boxplot(list(diff.values()), sym='k+', positions=pos)
 
     # --formatting
-    plt.title("Layer-by-layer distribution of output differences")
+    plt.title('Layer-by-layer distribution of output differences')
     ax.set_xticklabels(list(diff.keys()))
     ax.set_ylabel('Normalized difference')
     ax.set_ylabel('Percent difference.')
@@ -763,7 +676,7 @@ def _dist_diff(ymodel, ysim):
     return f
 
 
-def compare(keras_model, hls_model, X, plot_type="dist_diff"):
+def compare(keras_model, hls_model, X, plot_type='dist_diff'):
     """Compare each layer's output in keras and hls model. Note that the hls_model should not be compiled before using this.
 
     Args:
@@ -785,11 +698,11 @@ def compare(keras_model, hls_model, X, plot_type="dist_diff"):
     ymodel = get_ymodel_keras(keras_model, X)
     _, ysim = hls_model.trace(X)
 
-    print("Plotting difference...")
+    print('Plotting difference...')
     f = plt.figure()
-    if plot_type == "norm_diff":
+    if plot_type == 'norm_diff':
         f = _norm_diff(ymodel, ysim)
-    elif plot_type == "dist_diff":
+    elif plot_type == 'dist_diff':
         f = _dist_diff(ymodel, ysim)
 
     return f

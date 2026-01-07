@@ -58,10 +58,10 @@ def model_to_dot(
         if 'IPython.core.magics.namespace' in sys.modules:
             # We don't raise an exception here in order to avoid crashing notebook
             # tests where graphviz is not available.
-            print('Failed to import pydot. You must install pydot' ' and graphviz for `pydotprint` to work.')
+            print('Failed to import pydot. You must install pydot and graphviz for `pydotprint` to work.')
             return
         else:
-            raise ImportError('Failed to import pydot. You must install pydot' ' and graphviz for `pydotprint` to work.')
+            raise ImportError('Failed to import pydot. You must install pydot and graphviz for `pydotprint` to work.')
 
     if subgraph:
         dot = pydot.Cluster(style='dashed', graph_name=model.name)
@@ -84,6 +84,11 @@ def model_to_dot(
         # Append a wrapped layer's label to node's label, if it exists.
         layer_name = layer.name
         class_name = layer.class_name
+
+        accum_precision = None
+
+        if layer.get_attr('accum_t'):
+            accum_precision = layer.get_attr('accum_t').precision
 
         # Create node's label.
         if show_layer_names:
@@ -147,6 +152,11 @@ def model_to_dot(
                         tensor_name, format_precision(var.type.precision)
                     )
                 precision_labels.append(tensor_label)
+            if accum_precision is not None:
+                accum_label = '<tr><td align="left">accum:</td><td align="left">{}</td></tr>'.format(
+                    format_precision(accum_precision)
+                )
+                precision_labels.append(accum_label)
             # precision_label = '<br align="left" />'.join(precision_labels)
             precision_label = ''.join(precision_labels)
             precision_label = '<table border="0" cellspacing="0">' + precision_label + '</table>'

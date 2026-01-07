@@ -2,12 +2,12 @@ import pytest
 
 import hls4ml
 
-'''
+"""
 Tests for model flows.
 Construct some dummy optimizer passes and flows that do nothing.
 Passes record their label to the model.
 Tests check that the order of applied passes matches the expectations
-'''
+"""
 
 
 class DummyPass(hls4ml.model.optimizer.OptimizerPass):
@@ -54,7 +54,7 @@ DummyFlowCReqBReqA = hls4ml.model.flow.register_flow('CReqBReqA', ['C'], require
 def dummy_flow_model():
     layers = [{'class_name': 'Input', 'name': 'layer0_input', 'input_shape': [1]}]
     config = {'HLSConfig': {'Model': {'Precision': 'ap_fixed<32,16>', 'ReuseFactor': 1}, 'Flows': []}}
-    model = hls4ml.model.ModelGraph(config, layers)
+    model = hls4ml.model.ModelGraph.from_layer_list(config, layers)
     return model
 
 

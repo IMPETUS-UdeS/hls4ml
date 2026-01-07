@@ -68,16 +68,16 @@ def _get_precision_from_quantizer(quantizer):
         'linear',
     ]
     signed = True
-    rnd = "AP_TRN"
-    overflow = "AP_WRAP"
+    rnd = 'AP_TRN'
+    overflow = 'AP_WRAP'
 
     if quantizer['class_name'] in supported_quantizers:
         bits = int(quantizer['config']['bits'])
         # if integer isn't specified, it should be the same as bits
         integer = int(quantizer['config'].get('integer', bits - 1)) + 1
         # for quantizers use the following default rounding and overflow
-        rnd = "AP_RND_CONV"
-        overflow = "AP_SAT"
+        rnd = 'AP_RND_CONV'
+        overflow = 'AP_SAT'
         if quantizer['class_name'] in ('quantized_relu', 'quantized_relu_po2'):
             if quantizer['config']['negative_slope'] != 0.0:
                 signed = True
@@ -85,7 +85,7 @@ def _get_precision_from_quantizer(quantizer):
                 signed = False
                 integer -= 1
         elif quantizer['class_name'] == 'quantized_tanh':
-            overflow = "AP_SAT_SYM" if quantizer['config']['symmetric'] else "AP_SAT"
+            overflow = 'AP_SAT_SYM' if quantizer['config']['symmetric'] else 'AP_SAT'
             integer = 1
         elif quantizer['class_name'] == 'quantized_sigmoid':
             integer = 0
@@ -156,13 +156,21 @@ def config_from_keras_model(
     layer_list = []
 
     if isinstance(model, dict):
+        # keras v2 only
         model_arch = model
+        reader = hls4ml.converters.KerasModelReader(model)
+        layer_list, _, _, _ = hls4ml.converters.parse_keras_model(model_arch, reader)
     else:
-        model_arch = json.loads(model.to_json())
+        import keras
 
-    reader = hls4ml.converters.KerasModelReader(model)
+        # model is keras.Model here
 
-    layer_list, _, _, _ = hls4ml.converters.parse_keras_model(model_arch, reader)
+        if keras.__version__ > '3.0':
+            layer_list, *_ = hls4ml.converters.parse_keras_v3_model(model)
+        else:
+            model_arch = json.loads(model.to_json())
+            reader = hls4ml.converters.KerasModelReader(model)
+            layer_list, *_ = hls4ml.converters.parse_keras_model(model_arch, reader)
 
     def make_layer_config(layer):
         cls_name = layer['class_name']

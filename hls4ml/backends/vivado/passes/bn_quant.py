@@ -82,9 +82,6 @@ class MergeBatchNormAndQuantizedTanh(OptimizerPass):
         if 'ternary' in node.get_attr('activation'):
             quantize = 3
         attrs = {
-            'name': bn_layer.get_attr('name'),
-            'original_name': bn_layer.get_attr('name'),
-            'class_name': 'BatchNormalizationQuantizedTanh',
             'n_in': bn_layer.get_attr('n_in'),
             'n_out': bn_layer.get_attr('n_in'),
             'n_filt': bn_layer.get_attr('n_filt'),
@@ -96,7 +93,7 @@ class MergeBatchNormAndQuantizedTanh(OptimizerPass):
             bn_layer.get_weights('scale').data, bn_layer.get_weights('bias').data, node.get_attr('threshold', 0.5)
         )
         # Remove the BatchNormalization layer
-        model.remove_node(bn_layer, rewire=True)
+        model.remove_node(bn_layer)
         # Replace the old Activation layer with this one
         model.replace_node(node, bnbt_layer)
 
